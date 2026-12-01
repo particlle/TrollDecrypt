@@ -1,0 +1,48 @@
+
+name: Build TrollDecrypt IPA
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Theos
+        uses: Randomblock1/theos-action@v1
+
+      - name: Build TrollDecrypt
+        run: |
+          chmod +x build_release.sh
+          ./build_release.sh
+
+      - name: Convert TIPA to IPA
+        run: |
+          cp dist/TrollDecrypt.tipa dist/TrollDecrypt.ipa
+          rm dist/TrollDecrypt.tipa
+
+      - name: Verify output
+        run: |
+          ls -lh dist/
+          unzip -l dist/TrollDecrypt.ipa | head -30
+          test -f dist/TrollDecrypt.ipa
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TrollDecrypt ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.deb
+            dist/*.ipa
