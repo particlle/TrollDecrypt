@@ -1,0 +1,71 @@
+name: Build and Release IPA
+
+on:
+  push:
+    tags: ['v*']        # 推 v 開頭的 tag：編譯並發佈
+  workflow_dispatch:    # 手動執行：用 control 裡的版本號當 tag
+
+permissions:
+  contents: write       # 建立 Release 需要
+
+jobs:
+  build:
+    runs-on: macos-15   # actool / xcrun 需要 macOS + Xcode
+    env:
+      THEOS: ${{ github.workspace }}/../theos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          brew install ldid make xz
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Install Theos and iOS 16.5 SDK
+        run: |
+          git clone --depth=1 --recursive --shallow-submodules \
+            https://github.com/theos/theos.git "$THEOS"
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS16.5.sdk
+          mv "$RUNNER_TEMP/sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
+
+      - name: Build
+        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless PACKAGE_TIPA=1
+
+      - name: Rename to IPA
+        id: pkg
+        run: |
+          VERSION=$(awk '/^Version:/ {print $2}' control)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$VERSION"
+          fi
+          mkdir -p dist
+          cp TrollDecrypt.tipa "dist/TrollDecrypt_${TAG}.ipa"
+          cp TrollDecrypt.tipa "dist/TrollDecrypt_${TAG}.tipa"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: TrollDecrypt-${{ steps.pkg.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
